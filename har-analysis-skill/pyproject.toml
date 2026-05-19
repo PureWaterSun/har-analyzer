@@ -1,0 +1,35 @@
+[project]
+name = "har-analysis-skill"
+version = "1.0.0"
+description = "独立HAR文件分析工具，支持智能分析、错误检测、性能分析、OpenAPI生成，可作为CLI工具、Python库或MCP Skill使用"
+authors = [
+  { name = "HAR Analysis Team" }
+]
+requires-python = ">=3.10"
+dependencies = []
+optional-dependencies = {
+  "mcp" = ["fastmcp >=0.6.0", "pydantic >=2.0.0"],
+  "yaml" = ["pyyaml >=6.0"],
+  "full" = ["fastmcp >=0.6.0", "pydantic >=2.0.0", "pyyaml >=6.0"]
+}
+
+[project.scripts]
+har-analysis = "har_analysis_skill:cli_main"
+
+[tool.poetry]
+name = "har-analysis-skill"
+version = "1.0.0"
+description = "独立HAR文件分析工具集"
+authors = ["HAR Analysis Team"]
+readme = "SKILL.md"
+
+[tool.poetry.dependencies]
+python = "^3.10"
+fastmcp = { version = "^0.6.0", optional = true }
+pydantic = { version = "^2.0.0", optional = true }
+pyyaml = { version = "^6.0", optional = true }
+
+[tool.poetry.extras]
+mcp = ["fastmcp", "pydantic"]
+yaml = ["pyyaml"]
+full = ["fastmcp", "pydantic", "pyyaml"]
