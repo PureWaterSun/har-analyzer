@@ -1,6 +1,6 @@
 # HAR 分析器
 
-一个功能强大的离线HTTP存档文件分析工具，支持详细的请求包分析、payload查看以及高级筛选和搜索功能。
+一个功能强大的离线HTTP存档文件分析工具，支持**浏览器端直接使用**和**Python命令行/MCP智能调用**两种模式，所有数据处理均在本地完成，保障隐私安全。
 
 ## 功能特性
 
@@ -44,6 +44,14 @@
 - **无需安装**: 直接在浏览器中运行
 - **跨平台**: 支持Windows、macOS、Linux等所有操作系统
 
+### 🤖 智能分析Skill
+- **一键分析**: 自动生成包含错误、性能、API、安全风险的完整分析报告
+- **错误检测**: 自动识别4xx/5xx错误请求，提取错误原因
+- **API提取**: 自动提取接口文档，包含请求/响应示例
+- **性能分析**: 智能分析性能瓶颈，给出优化建议
+- **OpenAPI生成**: 自动生成符合OpenAPI 3.0规范的接口文档
+- **多模式支持**: 支持命令行CLI、Python库导入、MCP智能调用
+
 ## 使用方法
 
 ### 1. 获取HAR文件
@@ -79,6 +87,16 @@
 4. 在请求列表中浏览和分析网络请求
 5. 点击任意请求查看详细信息
 6. 使用搜索框和筛选功能快速定位特定请求
+
+### 3. 命令行/AI智能调用
+无需浏览器，直接在终端或AI助理中使用：
+```bash
+# 全面分析HAR文件
+python har-analysis-skill/scripts/har_analysis_skill.py path/to/your/file.har
+# 生成OpenAPI文档
+python har-analysis-skill/scripts/har_analysis_skill.py generate-openapi file.har --output openapi.yaml
+```
+详细使用方法见 [har-analysis-skill/SKILL.md](har-analysis-skill/SKILL.md)
 
 ## 界面说明
 
@@ -119,12 +137,19 @@
 
 ```
 har-analyzer/
-├── index.html          # 主页面
-├── styles.css          # 样式文件
-├── script.js           # 主要JavaScript逻辑
-├── sample.har          # 示例HAR文件
-├── test.html           # 测试页面
-└── README.md           # 说明文档
+├── index.html                # 主页面（浏览器端使用）
+├── styles.css                # 样式文件
+├── script.js                 # 主要JavaScript逻辑
+├── sample.har                # 示例HAR文件
+├── test.html                 # 测试页面
+├── har-analysis-skill/       # 智能分析Skill
+│   ├── SKILL.md              # Skill使用说明
+│   ├── pyproject.toml        # Python项目配置
+│   └── scripts/
+│       ├── __init__.py
+│       ├── har_analysis_skill.py  # 所有分析功能入口
+│       └── har_parser.py          # 核心解析逻辑
+└── README.md                 # 说明文档
 ```
 
 ## 开发说明
@@ -144,6 +169,14 @@ MIT License
 欢迎提交Issue和Pull Request来改进这个工具。
 
 ## 更新日志
+
+### v2.0.0 (2026-05-19)
+- ✨ 新增Python版本HAR解析器，支持命令行使用
+- ✨ 新增MCP智能Skill，支持AI直接调用分析HAR文件
+- ✨ 新增5个智能分析工具：全面分析、错误检测、API提取、性能分析、OpenAPI生成
+- ✨ 支持四种使用模式：浏览器端、命令行CLI、Python库、MCP智能调用
+- 🎨 输出格式统一为结构化Markdown，易读性更强
+- 🔒 保持完全本地运行，所有数据不上传任何服务器
 
 ### v1.1.0 (2025-08-27)
 - ✨ 新增键盘导航功能（↑↓键导航，Enter选择，Esc退出）
