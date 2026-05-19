@@ -105,78 +105,145 @@ def analyze_har_comprehensive(file_path: str) -> str:
         # 3. API接口提取（排除静态资源）
         static_types = ["image", "css", "js", "html"]
         api_requests = [req for req in all_requests if req.content_type not in static_types]
-        api_dict = {}
+        
+        # 按(方法, 基础URL)分组统计请求次数
+        api_stats = {}
         for req in api_requests:
-            method = req.method
-            if method not in api_dict:
-                api_dict[method] = set()
-            # 简化URL，去掉查询参数
             base_url = req.url.split('?')[0]
-            api_dict[method].add(base_url)
+            method = req.method
+            key = (method, base_url)
+            if key not in api_stats:
+                api_stats[key] = {
+                    "count": 0,
+                    "method": method,
+                    "url": base_url
+                }
+            api_stats[key]["count"] += 1
+        
+        # 按方法分组整理
+        api_by_method = {}
+        for stat in api_stats.values():
+            method = stat["method"]
+            if method not in api_by_method:
+                api_by_method[method] = []
+            api_by_method[method].append(stat)
         
         api_analysis = []
-        for method, urls in api_dict.items():
-            api_analysis.append(f"\n🔹 {method} 接口 ({len(urls)}个):")
-            for url in sorted(urls):
-                api_analysis.append(f"  • {url}")
+        total_unique_apis = sum(len(urls) for urls in api_by_method.values())
+        for method, stats in api_by_method.items():
+            api_analysis.append(f"\n🔹 {method} 接口 ({len(stats)}个):")
+            # 按请求次数倒序排序
+            for stat in sorted(stats, key=lambda x: x["count"], reverse=True):
+                api_analysis.append(f"  • {stat['url']} (请求次数: {stat['count']})")
         
         # 4. 敏感信息检测
         sensitive_keywords = ["password", "token", "secret", "key", "auth", "credential", "pwd", "apikey"]
-        sensitive_findings = []
+        # 按请求索引分组存储敏感信息
+        sensitive_by_request = {}
         
         for idx, req in enumerate(all_requests):
             detail = parser.get_request_detail(idx)
             if not detail:
                 continue
             
+            request_findings = []
+            
             # 检查URL和查询参数
+            url_keywords = []
             for keyword in sensitive_keywords:
                 if keyword in detail.summary.url.lower():
-                    sensitive_findings.append(
-                        f"• 风险等级: 中 | 位置: URL | 请求索引: {idx}\n"
-                        f"  URL包含敏感关键词 '{keyword}': {detail.summary.url}"
-                    )
+                    url_keywords.append(keyword)
+            if url_keywords:
+                request_findings.append(f"URL包含敏感关键词: {', '.join(url_keywords)}")
             
             # 检查请求头
+            header_findings = []
             for h in detail.request_headers:
                 header_name = h['name'].lower()
                 header_value = h['value'].lower()
                 for keyword in sensitive_keywords:
                     if keyword in header_name or keyword in header_value:
-                        sensitive_findings.append(
-                            f"• 风险等级: 高 | 位置: 请求头 | 请求索引: {idx}\n"
-                            f"  头字段 '{h['name']}' 包含敏感信息: {h['value'][:20]}..."
-                        )
+                        header_findings.append(f"'{h['name']}'字段")
+                        break  # 同一个头只记录一次
+            if header_findings:
+                request_findings.append(f"请求头包含敏感信息: {', '.join(header_findings)}")
             
             # 检查请求体
             if detail.request_body:
                 body_lower = detail.request_body.lower()
+                body_keywords = []
                 for keyword in sensitive_keywords:
                     if keyword in body_lower:
-                        sensitive_findings.append(
-                            f"• 风险等级: 高 | 位置: 请求体 | 请求索引: {idx}\n"
-                            f"  请求体包含敏感关键词 '{keyword}'"
-                        )
+                        body_keywords.append(keyword)
+                if body_keywords:
+                    request_findings.append(f"请求体包含敏感关键词: {', '.join(body_keywords)}")
             
-            # 检查响应头和响应体
+            # 检查响应头
+            resp_header_findings = []
             for h in detail.response_headers:
                 header_name = h['name'].lower()
                 header_value = h['value'].lower()
                 for keyword in sensitive_keywords:
                     if keyword in header_name or keyword in header_value:
-                        sensitive_findings.append(
-                            f"• 风险等级: 中 | 位置: 响应头 | 请求索引: {idx}\n"
-                            f"  头字段 '{h['name']}' 包含敏感信息"
-                        )
+                        resp_header_findings.append(f"'{h['name']}'字段")
+                        break  # 同一个头只记录一次
+            if resp_header_findings:
+                request_findings.append(f"响应头包含敏感信息: {', '.join(resp_header_findings)}")
             
+            # 检查响应体
             if detail.response_body:
                 body_lower = detail.response_body.lower()
+                resp_body_keywords = []
                 for keyword in sensitive_keywords:
                     if keyword in body_lower:
-                        sensitive_findings.append(
-                            f"• 风险等级: 中 | 位置: 响应体 | 请求索引: {idx}\n"
-                            f"  响应体包含敏感关键词 '{keyword}'"
-                        )
+                        resp_body_keywords.append(keyword)
+                if resp_body_keywords:
+                    request_findings.append(f"响应体包含敏感关键词: {', '.join(resp_body_keywords)}")
+            
+            if request_findings:
+                # 判断风险等级，只要有请求头或请求体敏感信息就是高风险
+                risk_level = "中"
+                if any("请求头" in f or "请求体" in f for f in request_findings):
+                    risk_level = "高"
+                sensitive_by_request[idx] = {
+                    "level": risk_level,
+                    "findings": request_findings,
+                    "method": req.method,
+                    "url": req.url.split('?')[0]
+                }
+        
+        # 生成输出
+        sensitive_findings = []
+        total_risk = len(sensitive_by_request)
+        # 最多显示20个风险详情，超过的话汇总显示
+        show_limit = 20
+        count = 0
+        
+        for idx, info in sorted(sensitive_by_request.items()):
+            if count >= show_limit:
+                break
+            findings_str = "\n  ".join(info["findings"])
+            sensitive_findings.append(
+                f"• 风险等级: {info['level']} | 请求索引: {idx}\n"
+                f"  接口: {info['method']} {info['url']}\n"
+                f"  {findings_str}"
+            )
+            count += 1
+        
+        if total_risk > show_limit:
+            sensitive_findings.append(f"\n... 还有 {total_risk - show_limit} 个请求存在敏感信息风险未显示")
+        
+        # 统计各类敏感信息数量
+        keyword_count = {}
+        for info in sensitive_by_request.values():
+            for finding in info["findings"]:
+                for keyword in sensitive_keywords:
+                    if keyword in finding:
+                        keyword_count[keyword] = keyword_count.get(keyword, 0) + 1
+        
+        if keyword_count:
+            stats_str = " | ".join([f"{k}: {v}次" for k, v in keyword_count.items()])
+            sensitive_findings.append(f"\n📊 敏感信息统计: {stats_str}")
         
         # 5. 统计信息
         status_counts = {"2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0}
@@ -335,17 +402,20 @@ def extract_api_document(file_path: str, include_static: bool = False) -> str:
         result = ["# 📋 API接口文档\n"]
         result.append(f"**文件来源**: {file_path}")
         result.append(f"**接口总数**: {len(api_groups)} 个\n")
+        result.append(f"**总请求次数**: {len(all_requests)} 次\n")
         
         for url, requests in api_groups.items():
             methods = set(req.method for req in requests)
             content_types = set(req.content_type for req in requests)
             status_codes = set(req.status_code for req in requests)
+            request_count = len(requests)
             
             # 取最新的请求作为示例
             latest_req = sorted(requests, key=lambda x: x.started_time, reverse=True)[0]
             detail = parser.get_request_detail(latest_req.index)
             
             result.append(f"## 🔹 {', '.join(methods)} {url}")
+            result.append(f"- **请求次数**: {request_count} 次")
             result.append(f"- **支持方法**: {', '.join(methods)}")
             result.append(f"- **返回类型**: {', '.join(content_types)}")
             result.append(f"- **状态码**: {', '.join(map(str, status_codes))}")

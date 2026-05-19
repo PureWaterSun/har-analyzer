@@ -1,8 +1,15 @@
 import json
 import os
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional, Any, Generator
 from dataclasses import dataclass
 from datetime import datetime
+
+# 尝试导入ijson，可选依赖，用于大文件流式解析
+try:
+    import ijson
+    HAS_IJSON = True
+except ImportError:
+    HAS_IJSON = False
 
 @dataclass
 class RequestSummary:
@@ -29,19 +36,46 @@ class RequestDetail:
     timings: Dict[str, Optional[float]]
 
 class HARParser:
-    """HAR文件解析器"""
+    """HAR文件解析器
+    支持大文件流式解析，避免一次性加载整个文件到内存
+    """
     
-    def __init__(self, har_file_path: str):
+    def __init__(self, har_file_path: str, use_streaming: Optional[bool] = None, chunk_size: int = 1024*1024):
+        """
+        初始化HAR解析器
+        :param har_file_path: HAR文件路径
+        :param use_streaming: 是否使用流式解析，默认自动判断（文件>256KB时自动启用）
+        :param chunk_size: 流式解析时的块大小，默认1MB
+        """
         self.har_file_path = har_file_path
+        self.chunk_size = chunk_size
         self.har_data: Optional[Dict[str, Any]] = None
         self.entries: List[Dict[str, Any]] = []
+        self._file_size = self._get_file_size()
+        
+        # 自动判断是否使用流式解析
+        if use_streaming is None:
+            self.use_streaming = HAS_IJSON and self._file_size > 256 * 1024
+        else:
+            self.use_streaming = use_streaming and HAS_IJSON
+            
         self._load_har_file()
     
-    def _load_har_file(self) -> None:
-        """加载并解析HAR文件"""
+    def _get_file_size(self) -> int:
+        """获取文件大小（字节）"""
         if not os.path.exists(self.har_file_path):
             raise FileNotFoundError(f"HAR文件不存在: {self.har_file_path}")
-        
+        return os.path.getsize(self.har_file_path)
+    
+    def _load_har_file(self) -> None:
+        """加载并解析HAR文件，自动选择解析方式"""
+        if self.use_streaming:
+            self._load_streaming()
+        else:
+            self._load_standard()
+    
+    def _load_standard(self) -> None:
+        """标准加载方式，适合小文件"""
         try:
             with open(self.har_file_path, 'r', encoding='utf-8') as f:
                 self.har_data = json.load(f)
@@ -53,6 +87,34 @@ class HARParser:
         
         self.entries = self.har_data['log']['entries']
     
+    def _load_streaming(self) -> None:
+        """流式加载方式，适合大文件
+        仅加载entries列表，不加载整个JSON对象到内存
+        """
+        self.entries = []
+        try:
+            with open(self.har_file_path, 'rb') as f:
+                # 流式解析entries数组
+                entries = ijson.items(f, 'log.entries.item')
+                for entry in entries:
+                    self.entries.append(entry)
+        except Exception as e:
+            # 如果流式解析失败，回退到标准解析
+            self.use_streaming = False
+            self._load_standard()
+    
+    def iter_entries(self) -> Generator[tuple[int, Dict[str, Any]], None, None]:
+        """迭代所有请求条目，内存友好"""
+        if self.use_streaming and not self.entries:
+            # 如果是流式模式且尚未加载所有条目，重新流式读取
+            with open(self.har_file_path, 'rb') as f:
+                entries = ijson.items(f, 'log.entries.item')
+                for idx, entry in enumerate(entries):
+                    yield idx, entry
+        else:
+            for idx, entry in enumerate(self.entries):
+                yield idx, entry
+    
     def get_total_requests(self) -> int:
         """获取请求总数"""
         return len(self.entries)
@@ -61,19 +123,25 @@ class HARParser:
                         methods: Optional[List[str]] = None,
                         status_categories: Optional[List[str]] = None,
                         content_types: Optional[List[str]] = None,
-                        search_term: Optional[str] = None) -> List[RequestSummary]:
+                        search_term: Optional[str] = None,
+                        limit: Optional[int] = None,
+                        offset: int = 0) -> List[RequestSummary]:
         """
-        获取请求列表，支持筛选和搜索
-        
-        Args:
-            methods: 筛选的请求方法列表，如['GET', 'POST']
-            status_categories: 状态码分类，如['2xx', '4xx', '5xx']
-            content_types: 内容类型筛选，如['json', 'html', 'image']
-            search_term: 搜索关键词，支持在URL、请求头、响应头、请求体、响应体中搜索
+        获取请求列表，支持筛选和搜索，内存友好
+        :param methods: 筛选的请求方法列表，如['GET', 'POST']
+        :param status_categories: 状态码分类，如['2xx', '4xx', '5xx']
+        :param content_types: 内容类型筛选，如['json', 'html', 'image']
+        :param search_term: 搜索关键词，支持在URL、请求头、响应头、请求体、响应体中搜索
+        :param limit: 返回结果数量限制
+        :param offset: 返回结果偏移量
         """
         result = []
+        count = 0
         
-        for idx, entry in enumerate(self.entries):
+        for idx, entry in self.iter_entries():
+            if idx < offset:
+                continue
+                
             request = entry['request']
             response = entry['response']
             timings = entry['timings']
@@ -116,6 +184,10 @@ class HARParser:
             )
             
             result.append(summary)
+            count += 1
+            
+            if limit and count >= limit:
+                break
         
         return result
     
@@ -184,6 +256,14 @@ class HARParser:
             response_body=response_body,
             timings=timing_dict
         )
+    
+    def search_requests(self, search_term: str, limit: int = 50) -> List[RequestSummary]:
+        """
+        搜索请求，流式处理，不需要加载整个文件到内存
+        :param search_term: 搜索关键词
+        :param limit: 最大返回结果数
+        """
+        return self.get_request_list(search_term=search_term, limit=limit)
     
     def _get_content_type(self, response: Dict[str, Any]) -> str:
         """获取响应内容类型分类"""
