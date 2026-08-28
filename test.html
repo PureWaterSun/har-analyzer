@@ -5,186 +5,218 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>HAR 分析器测试</title>
     <style>
-        body { font-family: Arial, sans-serif; padding: 20px; }
-        .test-area { margin: 20px 0; padding: 20px; border: 1px solid #ccc; }
-        button { padding: 10px 20px; margin: 10px; }
-        .result { margin-top: 20px; padding: 10px; background: #f0f0f0; }
+        body { margin: 0; padding: 24px; font: 15px/1.6 system-ui, sans-serif; color: #263238; background: #f5f7fa; }
+        main { max-width: 900px; margin: auto; }
+        h1 { margin-top: 0; }
+        button { padding: 8px 14px; border: 0; border-radius: 6px; color: white; background: #5268d8; cursor: pointer; }
+        #summary { margin: 18px 0; padding: 14px; border-radius: 8px; background: white; }
+        #results { padding: 0; list-style: none; }
+        #results li { margin: 8px 0; padding: 9px 12px; border-radius: 6px; background: white; }
+        .pass { border-left: 4px solid #2f855a; }
+        .fail { border-left: 4px solid #c53030; }
+        #appHarness { position: fixed; left: -10000px; top: 0; width: 1000px; height: 700px; overflow: hidden; }
+        #requestsList { height: 600px; overflow: auto; position: relative; }
+        #virtualItems { position: absolute; inset: 0; }
+        .request-item { position: absolute; height: 88px; }
     </style>
 </head>
-<body>
-    <h1>HAR 分析器测试页面</h1>
-    
-    <div class="test-area">
-        <h2>测试1: 基本功能测试</h2>
-        <button onclick="testBasicFunction()">测试基本功能</button>
-        <div id="result1" class="result"></div>
+<body data-no-auto-init="true">
+    <main>
+        <h1>HAR 分析器浏览器测试</h1>
+        <p>测试直接调用真实的 <code>HARAnalyzer</code>，不复制业务逻辑。</p>
+        <button id="runTests" type="button">运行全部测试</button>
+        <div id="summary">尚未运行</div>
+        <ol id="results"></ol>
+    </main>
+
+    <div id="appHarness" aria-hidden="true">
+        <input id="fileInput" type="file"><button id="chooseFileBtn"></button><div id="uploadArea"></div>
+        <div id="uploadSection"></div><div id="analyzerSection" hidden></div><span id="fileName"></span>
+        <span id="documentState" hidden></span><span id="requestCount"></span><input id="searchInput">
+        <button id="filterBtn"></button><div id="filterMenu">
+            <input type="checkbox" data-filter="method" value="GET" checked><input type="checkbox" data-filter="method" value="POST" checked>
+            <input type="checkbox" data-filter="method" value="PUT" checked><input type="checkbox" data-filter="method" value="DELETE" checked>
+            <input type="checkbox" data-filter="method" value="PATCH" checked><input type="checkbox" data-filter="method" value="OTHER" checked>
+            <input type="checkbox" data-filter="status" value="2xx" checked><input type="checkbox" data-filter="status" value="3xx" checked>
+            <input type="checkbox" data-filter="status" value="4xx" checked><input type="checkbox" data-filter="status" value="5xx" checked>
+            <input type="checkbox" data-filter="status" value="other" checked>
+            <input type="checkbox" data-filter="content" value="html" checked><input type="checkbox" data-filter="content" value="css" checked>
+            <input type="checkbox" data-filter="content" value="js" checked><input type="checkbox" data-filter="content" value="json" checked>
+            <input type="checkbox" data-filter="content" value="image" checked><input type="checkbox" data-filter="content" value="other" checked>
+        </div>
+        <button id="saveBtn"></button><button id="clearBtn"></button><input id="selectAllCheckbox" type="checkbox">
+        <span id="selectionSummary"></span><button id="deleteSelectedBtn"></button><button id="sortBtn"></button>
+        <div id="requestsList"><div id="virtualSpacer"></div><div id="virtualItems"></div></div>
+        <button id="editBtn"></button><button id="deleteCurrentBtn"></button><button id="closeDetails"></button>
+        <div id="detailsContent"></div><div id="loadingOverlay" hidden><span id="loadingMessage"></span><progress id="loadingProgress"></progress></div>
+        <div id="toast" hidden><span id="toastMessage"></span><button id="toastAction"></button></div>
     </div>
 
-    <div class="test-area">
-        <h2>测试2: HAR数据解析测试</h2>
-        <button onclick="testHARParsing()">测试HAR解析</button>
-        <div id="result2" class="result"></div>
-    </div>
-
+    <script src="script.js"></script>
     <script>
-        // 简化的HAR分析器类
-        class SimpleHARAnalyzer {
-            constructor() {
-                this.harData = null;
-                this.requests = [];
-                console.log('SimpleHARAnalyzer initialized');
-            }
+        const results = document.getElementById('results');
+        const summary = document.getElementById('summary');
+        const wait = (milliseconds = 20) => new Promise(resolve => setTimeout(resolve, milliseconds));
 
-            parseHAR(harData) {
-                try {
-                    if (!harData.log || !harData.log.entries) {
-                        throw new Error('Invalid HAR format');
-                    }
-                    
-                    this.harData = harData;
-                    this.requests = harData.log.entries;
-                    
-                    console.log('HAR parsed successfully:', this.requests.length, 'requests');
-                    return true;
-                } catch (error) {
-                    console.error('HAR parsing failed:', error);
-                    return false;
-                }
-            }
-
-            getRequestSummary() {
-                if (!this.requests.length) return 'No requests';
-                
-                const summary = this.requests.map((entry, index) => {
-                    const req = entry.request;
-                    const res = entry.response;
-                    return `${index + 1}. ${req.method} ${req.url} - ${res.status} ${res.statusText}`;
-                });
-                
-                return summary.join('\n');
-            }
-
-            searchRequests(term) {
-                if (!this.requests.length) return [];
-                
-                return this.requests.filter(entry => {
-                    const searchText = [
-                        entry.request.url,
-                        entry.request.method,
-                        entry.response.status.toString()
-                    ].join(' ').toLowerCase();
-                    
-                    return searchText.includes(term.toLowerCase());
-                });
-            }
-        }
-
-        // 创建分析器实例
-        const analyzer = new SimpleHARAnalyzer();
-
-        function testBasicFunction() {
-            const result = document.getElementById('result1');
-            result.innerHTML = '<p>测试基本功能...</p>';
-            
-            // 测试基本功能
-            if (analyzer) {
-                result.innerHTML = '<p style="color: green;">✓ HAR分析器初始化成功</p>';
-            } else {
-                result.innerHTML = '<p style="color: red;">✗ HAR分析器初始化失败</p>';
-            }
-        }
-
-        function testHARParsing() {
-            const result = document.getElementById('result2');
-            result.innerHTML = '<p>测试HAR解析...</p>';
-            
-            // 测试HAR数据
-            const testHAR = {
-                "log": {
-                    "version": "1.2",
-                    "creator": {"name": "Test", "version": "1.0"},
-                    "entries": [
-                        {
-                            "startedDateTime": "2025-08-27T02:21:30.000Z",
-                            "time": 150,
-                            "request": {
-                                "method": "GET",
-                                "url": "https://example.com/api/users",
-                                "httpVersion": "HTTP/1.1",
-                                "headers": [{"name": "Accept", "value": "application/json"}],
-                                "queryString": [{"name": "page", "value": "1"}],
-                                "cookies": [],
-                                "headersSize": 245,
-                                "bodySize": 0
-                            },
-                            "response": {
-                                "status": 200,
-                                "statusText": "OK",
-                                "httpVersion": "HTTP/1.1",
-                                "headers": [{"name": "Content-Type", "value": "application/json"}],
-                                "cookies": [],
-                                "content": {
-                                    "size": 156,
-                                    "mimeType": "application/json",
-                                    "text": '{"users":[{"id":1,"name":"张三"}]}'
-                                },
-                                "redirectURL": "",
-                                "headersSize": 180,
-                                "bodySize": 156
-                            },
-                            "cache": {},
-                            "timings": {"blocked": 0, "dns": 5, "connect": 10, "send": 2, "wait": 120, "receive": 13, "ssl": 8}
+        function fixture(count = 2) {
+            return {
+                log: {
+                    version: '1.2',
+                    creator: { name: 'Browser test', version: '1.0' },
+                    customTopLevel: 'preserve-me',
+                    entries: Array.from({ length: count }, (_, index) => ({
+                        startedDateTime: `2025-08-27T02:21:${String(index % 60).padStart(2, '0')}.000Z`,
+                        time: 10,
+                        customEntryField: `custom-${index}`,
+                        request: {
+                            method: index % 2 ? 'POST' : 'GET',
+                            url: index === 0 ? 'https://example.test/<img id="xss-probe" src=x>' : `https://example.test/api/${index}`,
+                            httpVersion: 'HTTP/1.1', headers: [{ name: 'Accept', value: 'application/json', custom: true }],
+                            queryString: [], cookies: [], headersSize: -1, bodySize: 0
                         },
-                        {
-                            "startedDateTime": "2025-08-27T02:21:31.000Z",
-                            "time": 85,
-                            "request": {
-                                "method": "POST",
-                                "url": "https://example.com/api/login",
-                                "httpVersion": "HTTP/1.1",
-                                "headers": [{"name": "Content-Type", "value": "application/json"}],
-                                "queryString": [],
-                                "cookies": [],
-                                "headersSize": 120,
-                                "bodySize": 45,
-                                "postData": {"mimeType": "application/json", "text": '{"username":"admin","password":"123456"}'}
-                            },
-                            "response": {
-                                "status": 401,
-                                "statusText": "Unauthorized",
-                                "httpVersion": "HTTP/1.1",
-                                "headers": [{"name": "Content-Type", "value": "application/json"}],
-                                "cookies": [],
-                                "content": {
-                                    "size": 45,
-                                    "mimeType": "application/json",
-                                    "text": '{"error":"Invalid credentials","code":401}'
-                                },
-                                "redirectURL": "",
-                                "headersSize": 95,
-                                "bodySize": 45
-                            },
-                            "cache": {},
-                            "timings": {"blocked": 0, "dns": 0, "connect": 0, "send": 3, "wait": 75, "receive": 7, "ssl": 0}
-                        }
-                    ]
+                        response: {
+                            status: 200, statusText: 'OK', httpVersion: 'HTTP/1.1',
+                            headers: [{ name: 'Content-Type', value: 'application/json' }], cookies: [],
+                            content: { size: 11, mimeType: 'application/json', text: '{"ok":true}' },
+                            redirectURL: '', headersSize: -1, bodySize: 11
+                        },
+                        cache: {}, timings: { blocked: 0, dns: 1, connect: 2, ssl: -1, send: 1, wait: 5, receive: 1 }
+                    }))
                 }
             };
-
-            if (analyzer.parseHAR(testHAR)) {
-                const summary = analyzer.getRequestSummary();
-                result.innerHTML = `
-                    <p style="color: green;">✓ HAR解析成功</p>
-                    <h4>请求摘要:</h4>
-                    <pre>${summary}</pre>
-                    <h4>搜索测试 (搜索 "login"):</h4>
-                    <pre>${analyzer.searchRequests('login').length} 个匹配结果</pre>
-                `;
-            } else {
-                result.innerHTML = '<p style="color: red;">✗ HAR解析失败</p>';
-            }
         }
+
+        async function run() {
+            results.replaceChildren();
+            const tests = [];
+            const test = (name, fn) => tests.push([name, fn]);
+            const assert = (condition, message) => { if (!condition) throw new Error(message); };
+            const originalConfirm = window.confirm;
+            const originalAlert = window.alert;
+            window.confirm = () => true;
+            window.alert = message => { throw new Error(`意外弹窗: ${message}`); };
+            const analyzer = new HARAnalyzer();
+
+            test('解析真实 HAR 数据并保留原始条目', async () => {
+                analyzer.parseHARData(fixture(), 'fixture.har');
+                assert(analyzer.records.length === 2, '请求数量不正确');
+                assert(analyzer.harData.log.customTopLevel === 'preserve-me', '扩展字段丢失');
+            });
+
+            test('HAR 内容以文本渲染，不执行 HTML', async () => {
+                analyzer.selectRecord(analyzer.records[0].id);
+                assert(!document.getElementById('xss-probe'), 'HAR 中的 HTML 被创建成 DOM');
+                assert(document.getElementById('detailsContent').textContent.includes('<img'), '原始文本未显示');
+            });
+
+            test('结构化编辑写回并保留未知字段', async () => {
+                analyzer.beginEdit();
+                analyzer.editModel.request.url = 'https://example.test/edited';
+                analyzer.editModel.response.status = '201';
+                analyzer.editModel.request.headers[0].value = 'text/plain';
+                analyzer.editDraftChanged = true;
+                analyzer.saveEdit();
+                await wait(40);
+                const entry = analyzer.records[0].entry;
+                assert(entry.request.url.endsWith('/edited'), 'URL 未保存');
+                assert(entry.response.status === 201, '状态码未保存');
+                assert(entry.request.headers[0].custom === true, '键值行扩展字段丢失');
+                assert(entry.customEntryField === 'custom-0', 'entry 扩展字段丢失');
+            });
+
+            test('编辑其他字段不会破坏 timing 与未捕获正文元数据', async () => {
+                const data = fixture(1);
+                const entry = data.log.entries[0];
+                entry.time = 150;
+                entry.timings = { blocked: 0, dns: 5, connect: 10, ssl: 8, send: 2, wait: 120, receive: 13, _blocked_queueing: 50 };
+                entry.request.postData = {
+                    mimeType: 'application/x-www-form-urlencoded',
+                    params: [{ name: 'a', value: 'b' }],
+                    customPostData: true
+                };
+                entry.request.bodySize = 3;
+                entry.response.content = { size: 321, mimeType: 'application/octet-stream', customContent: true };
+                entry.response.bodySize = 321;
+                analyzer.parseHARData(data, 'metadata.har');
+                analyzer.selectRecord(analyzer.records[0].id);
+                analyzer.beginEdit();
+                analyzer.editModel.request.url = 'https://example.test/metadata-edited';
+                analyzer.editDraftChanged = true;
+                analyzer.saveEdit();
+                await wait(40);
+                const saved = analyzer.records[0].entry;
+                assert(saved.time === 150, 'SSL 或私有 timing 字段被重复计入总时间');
+                assert(saved.timings._blocked_queueing === 50, '私有 timing 字段丢失');
+                assert(!Object.prototype.hasOwnProperty.call(saved.request.postData, 'text'), '参数请求体被添加空文本');
+                assert(saved.request.bodySize === 3 && saved.request.postData.params[0].value === 'b', '参数请求体元数据损坏');
+                assert(!Object.prototype.hasOwnProperty.call(saved.response.content, 'text'), '未捕获响应被添加空文本');
+                assert(saved.response.content.size === 321, '未捕获响应大小被清零');
+            });
+
+            test('载入新文件会取消旧的大列表筛选任务', async () => {
+                analyzer.parseHARData(fixture(1000), 'old-large.har');
+                const oldFiltering = analyzer.applyFilters();
+                analyzer.parseHARData(fixture(), 'new.har');
+                await oldFiltering;
+                assert(analyzer.originalFileName === 'new.har', '新文件状态被旧任务覆盖');
+                assert(analyzer.records.length === 2 && analyzer.filteredRecords.length === 2, '新文件列表被旧筛选任务污染');
+            });
+
+            test('批量删除与撤销恢复原顺序', async () => {
+                analyzer.parseHARData(fixture(), 'fixture.har');
+                const ids = new Set(analyzer.records.map(record => record.id));
+                analyzer.deleteRecords(ids);
+                await wait(40);
+                assert(analyzer.records.length === 0, '批量删除失败');
+                analyzer.undoLastDeletion();
+                await wait(40);
+                assert(analyzer.records.length === 2, '撤销未恢复条目');
+                assert(analyzer.records[0].entry.customEntryField === 'custom-0', '撤销顺序错误');
+            });
+
+            test('导出 JSON 包含编辑结果且文件名正确', async () => {
+                analyzer.parseHARData(fixture(), 'fixture.har');
+                analyzer.selectRecord(analyzer.records[0].id);
+                analyzer.beginEdit();
+                analyzer.editModel.request.url = 'https://example.test/edited';
+                analyzer.editDraftChanged = true;
+                analyzer.saveEdit();
+                await wait(40);
+                const exported = JSON.parse(analyzer.serializeHAR());
+                assert(exported.log.entries[0].request.url.endsWith('/edited'), '导出未包含编辑');
+                assert(exported.log.customTopLevel === 'preserve-me', '导出扩展字段丢失');
+                assert(analyzer.getEditedFileName() === 'fixture-edited.har', '导出文件名错误');
+            });
+
+            test('10,000 条请求使用有界虚拟 DOM', async () => {
+                analyzer.parseHARData(fixture(10000), 'large.har');
+                analyzer.renderRequestsList(true);
+                const rendered = document.querySelectorAll('#virtualItems .request-item').length;
+                assert(rendered < 40, `渲染了 ${rendered} 个列表节点，未实现有界渲染`);
+                assert(analyzer.filteredRecords.length === 10000, '大列表条目缺失');
+            });
+
+            let passed = 0;
+            for (const [name, fn] of tests) {
+                const item = document.createElement('li');
+                try {
+                    await fn();
+                    item.className = 'pass';
+                    item.textContent = `通过：${name}`;
+                    passed += 1;
+                } catch (error) {
+                    item.className = 'fail';
+                    item.textContent = `失败：${name} — ${error.message}`;
+                }
+                results.appendChild(item);
+            }
+            summary.textContent = `${passed} / ${tests.length} 项通过`;
+            summary.className = passed === tests.length ? 'pass' : 'fail';
+            window.confirm = originalConfirm;
+            window.alert = originalAlert;
+        }
+
+        document.getElementById('runTests').addEventListener('click', run);
     </script>
 </body>
 </html>
-
